@@ -1,0 +1,512 @@
+Tabela_HTML = 
+VAR LojasCtx =
+    VALUES('dim_capilaridade'[dloja])
+
+VAR MatriculasComLogin =
+    ADDCOLUMNS(
+        VALUES('f_fte_equipe_intervalo'[matricula]),
+        "__LoginMin",
+            VAR Mat = 'f_fte_equipe_intervalo'[matricula]
+            RETURN
+                MINX(
+                    FILTER(
+                        ALLSELECTED('dim_intervalo'[intervalo_minutos]),
+                        VAR IntMin = 'dim_intervalo'[intervalo_minutos]
+                        VAR TaxaMatIntervalo =
+                            CALCULATE(
+                                [taxa_ocupacao],
+                                TREATAS({Mat}, 'f_fte_equipe_intervalo'[matricula]),
+                                TREATAS(LojasCtx, 'f_fte_equipe_intervalo'[dloja]),
+                                TREATAS({IntMin}, 'dim_intervalo'[intervalo_minutos])
+                            )
+                        RETURN NOT ISBLANK(TaxaMatIntervalo)
+                    ),
+                    'dim_intervalo'[intervalo_minutos]
+                )
+    )
+
+VAR MatriculasOrdenadas =
+    ADDCOLUMNS(
+        MatriculasComLogin,
+        "__IsBlank", IF(ISBLANK([__LoginMin]), 1, 0)
+    )
+
+VAR Intervalos =
+    FILTER(
+        ADDCOLUMNS(
+            VALUES('dim_intervalo'[intervalo_minutos]),
+            "Horario", CALCULATE(SELECTEDVALUE('dim_intervalo'[time]))
+        ),
+        NOT ISBLANK(
+            CALCULATE(
+                [% taxa_ocupação_matriz],
+                REMOVEFILTERS('f_fte_equipe_intervalo'[matricula]),
+                TREATAS({[intervalo_minutos]}, 'dim_intervalo'[intervalo_minutos])
+            )
+        )
+        ||
+        NOT ISBLANK(
+            CALCULATE(
+                [% abn matriz],
+                REMOVEFILTERS('f_fte_equipe_intervalo'[matricula]),
+                TREATAS({[intervalo_minutos]}, 'dim_intervalo'[intervalo_minutos])
+            )
+        )
+    )
+
+VAR NLojas = COUNTROWS(MatriculasOrdenadas)
+
+/* =========================
+   CSS
+   ========================= */
+VAR CSS =
+"
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+
+/* ── PALETA ── */
+/* Ocupação — 6 níveis */
+.oc-lime   {background:#82D400;}
+.oc-sage   {background:#B2D682;}
+.oc-amber  {background:#FFB84C;}
+.oc-orange {background:#FF9900;}
+.oc-pink   {background:#EB3C7D;}
+.oc-crimson{background:#CC3D70;}
+
+.txt-lime   {color:#82D400;  font-weight:700;}
+.txt-sage   {color:#6FAE5F;  font-weight:700;}
+.txt-amber  {color:#D98A00;  font-weight:700;}
+.txt-orange {color:#CC7A00;  font-weight:700;}
+.txt-pink   {color:#EB3C7D;  font-weight:700;}
+.txt-crimson{color:#CC3D70;  font-weight:700;}
+
+/* Calor ABN/Vol/TMA/TME */
+.heat-0{color:#82D400;font-weight:700;}
+.heat-1{color:#6FAE5F;font-weight:700;}
+.heat-2{color:#D98A00;font-weight:700;}
+.heat-3{color:#CC7A00;font-weight:700;}
+.heat-4{color:#EB3C7D;font-weight:700;}
+.heat-5{color:#CC3D70;font-weight:700;}
+
+/* ── LEGENDA ── */
+.legend-bar{
+    display:flex;justify-content:space-between;align-items:center;
+    background:#fff;
+    padding:5px 10px;
+    font-family:Segoe UI,Arial,sans-serif;
+    font-size:10px;
+    border:1px solid #ede0f5;
+    border-bottom:none;
+    border-radius:8px 8px 0 0;
+}
+.legend-group{display:flex;gap:10px;align-items:center;}
+.legend-lbl{font-size:9px;font-weight:800;color:#660099;text-transform:uppercase;letter-spacing:.07em;margin-right:4px;}
+.legend-item{display:flex;align-items:center;gap:3px;font-size:10px;color:#595959;font-weight:600;}
+.legend-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;}
+.legend-sep{color:#d1d1d1;font-size:12px;}
+.heat-letters{display:flex;align-items:center;gap:3px;}
+.heat-letters span{font-weight:900;font-size:11px;}
+.heat-arrow{color:#a6a6a6;font-size:9px;}
+
+/* ── TABELA ── */
+table{
+    width:100%;border-collapse:collapse;
+    font-family:Segoe UI,Arial,sans-serif;font-size:11px;
+    border:1px solid #ede0f5;border-top:none;
+    border-radius:0 0 8px 8px;overflow:hidden;
+}
+
+/* Grupo de cabeçalho */
+tr.th-group th{
+    background:#78009F;color:#fff;
+    font-size:10px;font-weight:800;text-align:center;
+    padding:5px 6px;text-transform:uppercase;letter-spacing:.07em;
+}
+/* IDs + labels */
+tr.th-ids th{
+    background:#78009F;color:rgba(255,255,255,.85);
+    font-size:10px;font-weight:700;text-align:center;
+    padding:4px 4px 2px;
+}
+/* Médias por CN */
+tr.th-avg th{
+    background:#78009F;
+    font-size:10px;font-weight:900;text-align:center;
+    padding:2px 4px 6px;
+    border-bottom:2px solid rgba(255,255,255,.15);
+}
+
+/* INTERVALO col */
+th.col-intervalo,td.col-intervalo{
+    text-align:center;padding-left:8px;padding-right:8px;
+    font-weight:700;border-right:1px solid rgba(255,255,255,.15);
+    white-space:nowrap;
+    position:sticky;left:0;
+}
+tr.th-group th.col-intervalo,
+tr.th-ids  th.col-intervalo,
+tr.th-avg  th.col-intervalo{background:#78009F;}
+
+/* SEPARADOR */
+th.sep-col,td.sep-col{
+    width:3px;min-width:3px;max-width:3px;padding:0;
+    background:#d9c2ea !important;
+}
+
+/* CÉLULAS DADOS */
+td{text-align:center;padding:4px 5px;border-bottom:1px solid #f0ebf7;}
+
+/* ZEBRA */
+tbody tr.normal:nth-child(even){background:#fafafa;}
+tbody tr.normal{background:#fff;}
+
+/* CRÍTICO */
+tbody tr.critico{background:rgba(255,150,178,.07);}
+td.critico-start{border-left:4px solid #CC3D70;padding-left:5px;}
+
+/* MINI-BARRAS */
+.bar-wrap{
+    width:20px;height:4px;
+    background:#e0e0e0;border-radius:4px;
+    margin:3px auto 0 auto;
+}
+.bar{height:100%;border-radius:4px;}
+
+/* HORA SEPARADORA */
+tr.hora-sep td, tr.hora-sep th{border-top:2px solid #d1d1d1;}
+td.hora-dot::before{
+    content:'·';color:#B675CB;font-weight:900;margin-right:3px;
+}
+</style>
+"
+
+/* =========================
+   LEGENDA HTML
+   ========================= */
+VAR HeaderHTML =
+"
+<div class='legend-bar'>
+  <div class='legend-group'>
+    <span class='legend-lbl'>% Ocupação:</span>
+    <div class='legend-item'><span class='legend-dot' style='background:#82D400'></span>0% livre</div>
+    <span class='legend-sep'>·</span>
+    <div class='legend-item'><span class='legend-dot' style='background:#B2D682'></span>1–40% baixa</div>
+    <span class='legend-sep'>·</span>
+    <div class='legend-item'><span class='legend-dot' style='background:#FFB84C'></span>41–60% moderada</div>
+    <span class='legend-sep'>·</span>
+    <div class='legend-item'><span class='legend-dot' style='background:#FF9900'></span>61–80% ideal</div>
+    <span class='legend-sep'>·</span>
+    <div class='legend-item'><span class='legend-dot' style='background:#EB3C7D'></span>81–99% atenção</div>
+    <span class='legend-sep'>·</span>
+    <div class='legend-item'><span class='legend-dot' style='background:#CC3D70'></span>≥100% ⚠️</div>
+  </div>
+  <div class='legend-group'>
+    <span class='legend-lbl'>Calor (Abn/Vol/TMA/TME):</span>
+    <div class='heat-letters'>
+      <span style='color:#82D400'>A</span>
+      <span class='heat-arrow'>›</span>
+      <span style='color:#B2D682'>A</span>
+      <span class='heat-arrow'>›</span>
+      <span style='color:#D98A00'>A</span>
+      <span class='heat-arrow'>›</span>
+      <span style='color:#CC7A00'>A</span>
+      <span class='heat-arrow'>›</span>
+      <span style='color:#EB3C7D'>A</span>
+      <span class='heat-arrow'>›</span>
+      <span style='color:#CC3D70'>A</span>
+    </div>
+    <span class='heat-arrow'>→ pior</span>
+  </div>
+</div>
+"
+
+/* =========================
+   MÉDIAS POR CN (linha th-avg)
+   ========================= */
+VAR MediasPorCN =
+    CONCATENATEX(
+        MatriculasOrdenadas,
+        VAR Mat = [matricula]
+        VAR AvgOc =
+            AVERAGEX(
+                Intervalos,
+                CALCULATE(
+                    [% taxa_ocupação_matriz],
+                    TREATAS({Mat}, 'f_fte_equipe_intervalo'[matricula]),
+                    TREATAS({[intervalo_minutos]}, 'dim_intervalo'[intervalo_minutos])
+                )
+            )
+        VAR CorAvg =
+            SWITCH(
+                TRUE(),
+                ISBLANK(AvgOc), "",
+                AvgOc = 0,    "txt-lime",
+                AvgOc <= 0.40,"txt-sage",
+                AvgOc <= 0.60,"txt-amber",
+                AvgOc <= 0.80,"txt-orange",
+                AvgOc < 1,    "txt-pink",
+                "txt-crimson"
+            )
+        VAR CorBarAvg =
+            SWITCH(
+                TRUE(),
+                ISBLANK(AvgOc), "",
+                AvgOc = 0,    "oc-lime",
+                AvgOc <= 0.40,"oc-sage",
+                AvgOc <= 0.60,"oc-amber",
+                AvgOc <= 0.80,"oc-orange",
+                AvgOc < 1,    "oc-pink",
+                "oc-crimson"
+            )
+        RETURN
+            IF(
+                ISBLANK(AvgOc),
+                "<th></th>",
+                "<th>
+                    <span class='" & CorAvg & "'>" & FORMAT(AvgOc,"0%") & "</span>
+                    <div class='bar-wrap'>
+                        <div class='bar " & CorBarAvg & "' style='width:" & FORMAT(MIN(AvgOc,1)*100,"0") & "%'></div>
+                    </div>
+                </th>"
+            ),
+        "",
+        [__IsBlank], ASC,
+        [__LoginMin], ASC,
+        [matricula],  ASC
+    )
+
+/* =========================
+   CABEÇALHO (3 linhas)
+   ========================= */
+VAR Cabecalho =
+"
+<thead>
+
+<!-- Linha 1: grupos -->
+<tr class='th-group'>
+  <th rowspan='3' class='col-intervalo'>INTERVALO</th>
+  <th colspan='" & NLojas & "'>% Ocupação por Loja (CN)</th>
+  <th rowspan='3' class='sep-col'></th>
+  <th colspan='5'>Total Consolidado</th>
+</tr>
+
+<!-- Linha 2: matrículas + labels métricas -->
+<tr class='th-ids'>" &
+    CONCATENATEX(
+        MatriculasOrdenadas,
+        "<th>" & [matricula] & "</th>",
+        "",
+        [__IsBlank], ASC,
+        [__LoginMin], ASC,
+        [matricula],  ASC
+    ) &
+"  <th>% Ocp Total</th>
+  <th>% Abn</th>
+  <th>Volume</th>
+  <th>TMA</th>
+  <th>TME</th>
+</tr>
+
+<!-- Linha 3: média de ocupação por CN -->
+<tr class='th-avg'>" &
+    MediasPorCN &
+"  <th></th><th></th><th></th><th></th><th></th>
+</tr>
+
+</thead>
+"
+
+/* =========================
+   CORPO
+   ========================= */
+VAR Corpo =
+CONCATENATEX(
+    Intervalos,
+    VAR IntervaloMin = [intervalo_minutos]
+    VAR Horario      = [Horario]
+
+    VAR TotalNum =
+        CALCULATE(
+            [% taxa_ocupação_matriz],
+            REMOVEFILTERS('f_fte_equipe_intervalo'[matricula]),
+            TREATAS({IntervaloMin}, 'dim_intervalo'[intervalo_minutos])
+        )
+    VAR TotalBar = MIN(TotalNum, 1)
+
+    VAR CorTotal =
+        SWITCH(
+            TRUE(),
+            ISBLANK(TotalNum), "oc-lime",
+            TotalNum = 0,      "oc-lime",
+            TotalNum <= 0.40,  "oc-sage",
+            TotalNum <= 0.60,  "oc-amber",
+            TotalNum <= 0.80,  "oc-orange",
+            TotalNum < 1,      "oc-pink",
+            "oc-crimson"
+        )
+    VAR CorTxtTotal = SUBSTITUTE(CorTotal, "oc-", "txt-")
+
+    VAR TotalLabel =
+        IF(TotalNum >= 1,
+            "⚠️ " & FORMAT(TotalNum, "0.0%"),
+            FORMAT(TotalNum, "0.0%")
+        )
+
+    VAR AbnNum =
+        CALCULATE(
+            [% abn matriz],
+            REMOVEFILTERS('f_fte_equipe_intervalo'[matricula]),
+            TREATAS({IntervaloMin}, 'dim_intervalo'[intervalo_minutos])
+        )
+    VAR CorAbn =
+        SWITCH(
+            TRUE(),
+            ISBLANK(AbnNum),  "heat-0",
+            AbnNum = 0,       "heat-0",
+            AbnNum <= 0.01,   "heat-1",
+            AbnNum <= 0.02,   "heat-2",
+            AbnNum <= 0.03,   "heat-3",
+            AbnNum <= 0.05,   "heat-4",
+            "heat-5"
+        )
+
+    VAR VolNum =
+        CALCULATE(
+            [ofe],
+            TREATAS({IntervaloMin}, 'dim_intervalo'[intervalo_minutos])
+        )
+    VAR CorVol =
+        SWITCH(
+            TRUE(),
+            ISBLANK(VolNum), "heat-0",
+            VolNum <= 1,     "heat-0",
+            VolNum <= 2,     "heat-1",
+            VolNum <= 3,     "heat-2",
+            VolNum <= 4,     "heat-3",
+            VolNum <= 6,     "heat-4",
+            "heat-5"
+        )
+
+    VAR TmaVal  = CALCULATE([tma (hh:mm)], TREATAS({IntervaloMin}, 'dim_intervalo'[intervalo_minutos]))
+    VAR TmeVal  = CALCULATE([tme (hh:mm)], TREATAS({IntervaloMin}, 'dim_intervalo'[intervalo_minutos]))
+
+    /* Calor TMA/TME: baseado em minutos (hh:mm → parse manual não disponível em DAX inline;
+       usa valor bruto da medida — ajuste os limiares conforme seu negócio) */
+    VAR TmaMin  = CALCULATE([tma_minutos], TREATAS({IntervaloMin}, 'dim_intervalo'[intervalo_minutos]))
+    VAR CorTma  =
+        SWITCH(
+            TRUE(),
+            ISBLANK(TmaMin), "heat-0",
+            TmaMin <= 10,    "heat-0",
+            TmaMin <= 20,    "heat-1",
+            TmaMin <= 30,    "heat-2",
+            TmaMin <= 45,    "heat-3",
+            TmaMin <= 60,    "heat-4",
+            "heat-5"
+        )
+
+    VAR TmeMin  = CALCULATE([tme_minutos], TREATAS({IntervaloMin}, 'dim_intervalo'[intervalo_minutos]))
+    VAR CorTme  =
+        SWITCH(
+            TRUE(),
+            ISBLANK(TmeMin), "heat-0",
+            TmeMin <= 2,     "heat-0",
+            TmeMin <= 5,     "heat-1",
+            TmeMin <= 10,    "heat-2",
+            TmeMin <= 15,    "heat-3",
+            TmeMin <= 20,    "heat-4",
+            "heat-5"
+        )
+
+    VAR Critico        = NOT ISBLANK(TotalNum) && TotalNum >= 0.80
+    VAR ClasseLinha    = IF(Critico, "critico", "normal")
+    VAR ClasseIntervalo = IF(Critico, "col-intervalo critico-start", "col-intervalo")
+
+    VAR Linha =
+        "<tr class='" & ClasseLinha & "'>" &
+        "<td class='" & ClasseIntervalo & "'>" & Horario & "</td>" &
+
+        CONCATENATEX(
+            MatriculasOrdenadas,
+            VAR Mat = [matricula]
+            VAR Oc =
+                CALCULATE(
+                    [% taxa_ocupação_matriz],
+                    TREATAS({Mat}, 'f_fte_equipe_intervalo'[matricula]),
+                    TREATAS({IntervaloMin}, 'dim_intervalo'[intervalo_minutos])
+                )
+            VAR OcBar = MIN(Oc, 1)
+            VAR CorOc =
+                SWITCH(
+                    TRUE(),
+                    ISBLANK(Oc),  "",
+                    Oc = 0,       "oc-lime",
+                    Oc <= 0.40,   "oc-sage",
+                    Oc <= 0.60,   "oc-amber",
+                    Oc <= 0.80,   "oc-orange",
+                    Oc < 1,       "oc-pink",
+                    "oc-crimson"
+                )
+            VAR CorOcTxt = SUBSTITUTE(CorOc, "oc-", "txt-")
+            RETURN
+                IF(
+                    ISBLANK(Oc),
+                    "<td>—</td>",
+                    "<td>
+                        <span class='" & CorOcTxt & "'>" & FORMAT(Oc, "0%") & "</span>
+                        <div class='bar-wrap'>
+                            <div class='bar " & CorOc & "' style='width:" & FORMAT(OcBar*100,"0") & "%'></div>
+                        </div>
+                    </td>"
+                ),
+            "",
+            [__IsBlank], ASC,
+            [__LoginMin], ASC,
+            [matricula],  ASC
+        ) &
+
+        /* Separador */
+        "<td class='sep-col'></td>" &
+
+        /* % Ocp Total */
+        "<td>
+            <span class='" & CorTxtTotal & "'>" & TotalLabel & "</span>
+            <div class='bar-wrap'>
+                <div class='bar " & CorTotal & "' style='width:" & FORMAT(TotalBar*100,"0") & "%'></div>
+            </div>
+        </td>" &
+
+        /* % Abn */
+        "<td><span class='" & CorAbn & "'>" & FORMAT(AbnNum, "0.0%") & "</span></td>" &
+
+        /* Volume */
+        "<td><span class='" & CorVol & "'>" &
+            IF(ISBLANK(VolNum), "—", FORMAT(VolNum, "0")) &
+        "</span></td>" &
+
+        /* TMA */
+        "<td><span class='" & CorTma & "'>" &
+            IF(ISBLANK(TmaVal), "—", FORMAT(TmaVal, "00\:00")) &
+        "</span></td>" &
+
+        /* TME */
+        "<td><span class='" & CorTme & "'>" &
+            IF(ISBLANK(TmeVal), "—", FORMAT(TmeVal, "00\:00")) &
+        "</span></td>" &
+
+        "</tr>"
+
+    RETURN Linha,
+    "",
+    [intervalo_minutos], ASC
+)
+
+/* =========================
+   RETORNO FINAL
+   ========================= */
+RETURN
+CSS &
+HeaderHTML &
+"<table>" &
+Cabecalho &
+"<tbody>" & Corpo & "</tbody></table>"

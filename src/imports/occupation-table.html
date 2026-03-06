@@ -1,0 +1,227 @@
+Tabela_HTML = 
+VAR Matriculas =
+    VALUES('f_fte_equipe_intervalo'[matricula])
+
+/* -----------------------------------------
+   INTERVALOS
+----------------------------------------- */
+VAR Intervalos =
+    FILTER(
+        VALUES('dim_intervalo'[time]),
+        NOT ISBLANK(
+            CALCULATE(
+                [% taxa_ocupação_matriz],
+                REMOVEFILTERS('f_fte_equipe_intervalo'[matricula])
+            )
+        )
+        ||
+        NOT ISBLANK(
+            CALCULATE(
+                [% abn matriz],
+                REMOVEFILTERS('f_fte_equipe_intervalo'[matricula])
+            )
+        )
+    )
+
+/* -----------------------------------------
+   CSS AJUSTADO
+----------------------------------------- */
+VAR CSS =
+"
+<style>
+table {
+    font-family: 'Segoe UI', Arial, sans-serif;
+    font-size: 11px;
+    border-collapse: collapse;
+    width: 100%;
+}
+th {
+    background: #f4f4f8;
+    padding: 4px 2px;
+    text-align: center;
+    font-weight: 600;
+    border-bottom: 1px solid #ddd;
+}
+td {
+    padding: 3px 2px;
+    text-align: center;
+}
+table th, table td {
+    width: 55px;
+    max-width: 55px;
+}
+tr { background:#ffffff; }
+
+/* Barras padrão */
+.bar-container { 
+    width:100%; 
+    height:6px; 
+    background:#e0e0e0; 
+    border-radius:4px; 
+}
+.bar { 
+    height:100%; 
+    border-radius:4px; 
+}
+
+/* Cores ocupação */
+.oc-green { background:#32D296; }
+.oc-blue { background:#1E88E5; }
+.oc-yellow { background:#FFC107; }
+.oc-orange { background:#FB8C00; }
+.oc-red { background:#E53935; }
+
+.side-total { font-weight:600; }
+.side-abn   { font-weight:600; }
+
+</style>
+"
+
+/* -----------------------------------------
+   CORPO
+----------------------------------------- */
+VAR Corpo =
+    CONCATENATEX(
+        Intervalos,
+        VAR Horario = [time]
+
+        /* TOTAL OCUPAÇÃO + COR */
+        VAR TotalNum =
+            CALCULATE(
+                [% taxa_ocupação_matriz],
+                REMOVEFILTERS('f_fte_equipe_intervalo'[matricula]),
+                'dim_intervalo'[time] = Horario
+            )
+
+        VAR TotalCor =
+            SWITCH(
+                TRUE(),
+                TotalNum >= 0.90, "oc-blue",
+                TotalNum >= 0.80, "oc-green",
+                TotalNum >= 0.70, "oc-yellow",
+                TotalNum >= 0.50, "oc-orange",
+                "oc-red"
+            )
+
+        /* % ABN */
+        VAR AbnNum =
+            CALCULATE(
+                [% abn matriz],
+                REMOVEFILTERS('f_fte_equipe_intervalo'[matricula]),
+                'dim_intervalo'[time] = Horario
+            )
+
+        /* Linha HTML */
+        VAR Linha =
+            "<tr><td><b>" & Horario & "</b></td>" &
+
+            /* -----------------------------------------
+               MATRÍCULAS
+            ----------------------------------------- */
+            CONCATENATEX(
+                Matriculas,
+                VAR Mat = [matricula]
+
+                VAR ValorNum =
+                    CALCULATE(
+                        [% taxa_ocupação_matriz],
+                        'f_fte_equipe_intervalo'[matricula] = Mat,
+                        'dim_intervalo'[time] = Horario
+                    )
+
+                VAR ValorTxt = FORMAT(ValorNum, "0%")
+
+                VAR CorOcup =
+                    SWITCH(
+                        TRUE(),
+                        ValorNum >= 0.90, "oc-blue",
+                        ValorNum >= 0.80, "oc-green",
+                        ValorNum >= 0.70, "oc-yellow",
+                        ValorNum >= 0.50, "oc-orange",
+                        "oc-red"
+                    )
+
+                RETURN
+                    IF(
+                        ISBLANK(ValorNum),
+                        "<td></td>",
+                        "<td>" &
+                            ValorTxt & "<br>
+                            <div class='bar-container'>
+                                <div class='bar " & CorOcup & "' style='width:" &
+                                    FORMAT(ValorNum * 100, "0") & "%'></div>
+                            </div>
+                        </td>"
+                    ),
+                ""
+            )
+
+            /* -----------------------------------------
+               TOTAL OCUPAÇÃO (barra + 1 decimal)
+            ----------------------------------------- */
+            & "<td class='side-total'>" &
+                FORMAT(TotalNum, "0.0%") & "<br>
+                <div class='bar-container'>
+                    <div class='bar " & TotalCor & "' style='width:" &
+                        FORMAT(TotalNum * 100, "0") & "%'></div>
+                </div>
+            </td>"
+
+            /* -----------------------------------------
+               % ABN (1 decimal)
+            ----------------------------------------- */
+            & "<td class='side-abn'>" &
+                FORMAT(AbnNum, "0.0%") &
+            "</td>"
+
+            /* -----------------------------------------
+               OFE / TMA / TME
+            ----------------------------------------- */
+            & "<td>" &
+                FORMAT(
+                    CALCULATE([ofe], 'dim_intervalo'[time] = Horario),
+                    "0"
+                ) &
+            "</td>"
+
+            & "<td>" &
+                FORMAT(
+                    CALCULATE([tma (hh:mm)], 'dim_intervalo'[time] = Horario),
+                    "00\:00"
+                ) &
+            "</td>"
+
+            & "<td>" &
+                FORMAT(
+                    CALCULATE([tme (hh:mm)], 'dim_intervalo'[time] = Horario),
+                    "00\:00"
+                ) &
+            "</td></tr>"
+
+        RETURN Linha,
+        ""
+    )
+
+/* -----------------------------------------
+   CABEÇALHO — ALTERADO PARA “INTERVALO”
+----------------------------------------- */
+VAR Cabecalho =
+"
+<tr>
+    <th>Intervalo</th>" &
+    CONCATENATEX(Matriculas, "<th>" & [matricula] & "</th>", "") &
+"
+    <th>% Ocp Total</th>
+    <th>% Abn</th>
+    <th>Ofe</th>
+    <th>TMA</th>
+    <th>TME</th>
+</tr>
+"
+
+/* -----------------------------------------
+   RETORNO FINAL
+----------------------------------------- */
+RETURN
+CSS &
+"<table>" & Cabecalho & Corpo & "</table>"
